@@ -778,40 +778,82 @@ const AgoraVideoSession = ({
 
   const startScreenShare = async () => {
     try {
+      if (typeof navigator === 'undefined' || !navigator.mediaDevices || typeof navigator.mediaDevices.getDisplayMedia !== 'function') {
+        alert('Screen sharing is not supported on this browser or device (e.g., mobile/tablet browsers). Please use a desktop browser like Chrome, Edge, or Firefox to share your screen.');
+        return;
+      }
+
       const AgoraRTCModule = await import('agora-rtc-sdk-ng');
       const AgoraRTC = AgoraRTCModule.default;
-      
-      const screenTrack = await AgoraRTC.createScreenVideoTrack({
-        encoderConfig: "1080p_1",
-      });
-      
-      const currentClient = clientRef.current;
-      if (!currentClient) return;
-      
-      // Keep camera track alive (just unpublish + disable) so stopping screen share doesn't re-prompt permission
-      const camTrack = cameraTrackRef.current || localVideoTrack;
-      if (camTrack) {
-        await currentClient.unpublish(camTrack);
-        await camTrack.setEnabled(false);
+
+      let screenResult;
+      try {
+        screenResult = await AgoraRTC.createScreenVideoTrack({
+          encoderConfig: "720p_2",
+        }, "disable");
+      } catch (constraintErr) {
+        const msg = String(constraintErr?.message || constraintErr?.code || '');
+        const isPermissionDenied =
+          constraintErr?.code === 'PERMISSION_DENIED' ||
+          constraintErr?.name === 'NotAllowedError' ||
+          constraintErr?.name === 'AbortError' ||
+          msg.toLowerCase().includes('permission') ||
+          msg.toLowerCase().includes('denied') ||
+          msg.toLowerCase().includes('cancel');
+        if (isPermissionDenied) {
+          throw constraintErr;
+        }
+        // Fallback: retry without encoderConfig constraint for older laptops/browsers
+        screenResult = await AgoraRTC.createScreenVideoTrack();
       }
-      
+
+      const screenTrack = Array.isArray(screenResult) ? screenResult[0] : screenResult;
+      const currentClient = clientRef.current;
+      if (!currentClient || !screenTrack) return;
+
+      // Keep camera track alive (safely unpublish + disable) so stopping screen share doesn't re-prompt permission
+      const camTrack = cameraTrackRef.current || localVideoTrack;
+      if (camTrack && camTrack !== screenTrack) {
+        try {
+          if (currentClient.localTracks?.includes(camTrack)) {
+            await currentClient.unpublish(camTrack);
+          }
+        } catch (unpubErr) {
+          console.warn('Could not unpublish camera track before screen share:', unpubErr);
+        }
+        try {
+          await camTrack.setEnabled(false);
+        } catch (e) {}
+      }
+
       await currentClient.publish(screenTrack);
       screenTrackRef.current = screenTrack;
-      
+
       if (localVideoRef.current) {
-        screenTrack.play(localVideoRef.current, { mirror: false });
+        Promise.resolve(screenTrack.play(localVideoRef.current, { mirror: false })).catch(() => {});
       }
-      
+
       setLocalVideoTrack(screenTrack);
       setIsScreenSharing(true);
       setIsVideoEnabled(true);
-      
+
       screenTrack.on('track-ended', () => {
         stopScreenShare();
       });
     } catch (error) {
+      console.error('Failed to start screen share:', error);
       setIsScreenSharing(false);
-      alert('Failed to start screen sharing. Please try again.');
+      const errMsg = String(error?.message || error?.code || '');
+      const isPermissionDenied =
+        error?.code === 'PERMISSION_DENIED' ||
+        error?.name === 'NotAllowedError' ||
+        errMsg.toLowerCase().includes('permission') ||
+        errMsg.toLowerCase().includes('denied');
+      if (isPermissionDenied) {
+        alert('Screen sharing permission was denied. Please allow Screen Recording for your browser (in macOS System Settings -> Privacy & Security -> Screen Recording, or browser site settings) and select a screen or window to share.');
+      } else {
+        alert(`Failed to start screen sharing${errMsg ? `: ${errMsg}` : '. Please try again.'}`);
+      }
     }
   };
 

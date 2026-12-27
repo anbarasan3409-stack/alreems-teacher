@@ -77,8 +77,25 @@ const AgoraVideoSession = ({
   const [isVideoEnabled, setIsVideoEnabled] = useState(false); // Default OFF
   const [isAudioEnabled, setIsAudioEnabled] = useState(false); // Default OFF
   const [isScreenSharing, setIsScreenSharing] = useState(false);
+  const [screenShareLoading, setScreenShareLoading] = useState(false);
+  const [screenShareSupported, setScreenShareSupported] = useState(true);
+  const [screenShareNotice, setScreenShareNotice] = useState(null);
   const [volume, setVolume] = useState(50);
   const [videoReady, setVideoReady] = useState(false);
+
+  useEffect(() => {
+    const supported =
+      typeof navigator !== 'undefined' &&
+      Boolean(navigator.mediaDevices) &&
+      typeof navigator.mediaDevices.getDisplayMedia === 'function';
+    setScreenShareSupported(supported);
+  }, []);
+
+  useEffect(() => {
+    if (!screenShareNotice) return;
+    const timer = setTimeout(() => setScreenShareNotice(null), 6000);
+    return () => clearTimeout(timer);
+  }, [screenShareNotice]);
   
   // Whiteboard states
   const [showWhiteboard, setShowWhiteboard] = useState(false);
@@ -777,12 +794,22 @@ const AgoraVideoSession = ({
   };
 
   const startScreenShare = async () => {
-    try {
-      if (typeof navigator === 'undefined' || !navigator.mediaDevices || typeof navigator.mediaDevices.getDisplayMedia !== 'function') {
-        alert('Screen sharing is not supported on this browser or device (e.g., mobile/tablet browsers). Please use a desktop browser like Chrome, Edge, or Firefox to share your screen.');
-        return;
-      }
+    if (screenShareLoading) return;
 
+    if (!isJoined || !clientRef.current) {
+      setScreenShareNotice('Session is still connecting. Please wait a moment before sharing your screen.');
+      return;
+    }
+
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices || typeof navigator.mediaDevices.getDisplayMedia !== 'function') {
+      setScreenShareSupported(false);
+      setScreenShareNotice('Screen sharing is not supported on this browser or device (e.g., Android mobile/tablet browsers). Use a desktop browser or iOS/iPadOS 17+ Safari.');
+      return;
+    }
+
+    setScreenShareNotice(null);
+    setScreenShareLoading(true);
+    try {
       const AgoraRTCModule = await import('agora-rtc-sdk-ng');
       const AgoraRTC = AgoraRTCModule.default;
 
@@ -809,7 +836,12 @@ const AgoraVideoSession = ({
 
       const screenTrack = Array.isArray(screenResult) ? screenResult[0] : screenResult;
       const currentClient = clientRef.current;
-      if (!currentClient || !screenTrack) return;
+      if (!currentClient || !screenTrack) {
+        if (screenTrack && typeof screenTrack.close === 'function') {
+          screenTrack.close();
+        }
+        return;
+      }
 
       // Keep camera track alive (safely unpublish + disable) so stopping screen share doesn't re-prompt permission
       const camTrack = cameraTrackRef.current || localVideoTrack;
@@ -850,14 +882,18 @@ const AgoraVideoSession = ({
         errMsg.toLowerCase().includes('permission') ||
         errMsg.toLowerCase().includes('denied');
       if (isPermissionDenied) {
-        alert('Screen sharing permission was denied. Please allow Screen Recording for your browser (in macOS System Settings -> Privacy & Security -> Screen Recording, or browser site settings) and select a screen or window to share.');
+        setScreenShareNotice('Screen sharing permission was denied. Please allow Screen Recording for your browser and select a screen or window to share.');
       } else {
-        alert(`Failed to start screen sharing${errMsg ? `: ${errMsg}` : '. Please try again.'}`);
+        setScreenShareNotice(`Failed to start screen sharing${errMsg ? `: ${errMsg}` : '. Please try again.'}`);
       }
+    } finally {
+      setScreenShareLoading(false);
     }
   };
 
   const stopScreenShare = async () => {
+    if (screenShareLoading) return;
+    setScreenShareLoading(true);
     try {
       const currentClient = clientRef.current;
       if (!currentClient) return;
@@ -900,7 +936,9 @@ const AgoraVideoSession = ({
       }
     } catch (error) {
       setIsScreenSharing(false);
-      alert('Failed to stop screen sharing. Please refresh the page.');
+      setScreenShareNotice('Failed to stop screen sharing. Please refresh the page.');
+    } finally {
+      setScreenShareLoading(false);
     }
   };
 
@@ -1679,18 +1717,49 @@ const AgoraVideoSession = ({
 
             <button
               onClick={isScreenSharing ? stopScreenShare : startScreenShare}
+              disabled={screenShareLoading || !isJoined || !screenShareSupported}
               className={`group relative p-4 rounded-xl transition-all duration-200 ${
-                isScreenSharing 
-                  ? 'bg-green-600 hover:bg-green-700' 
+                isScreenSharing
+                  ? 'bg-green-600 hover:bg-green-700'
                   : 'bg-gray-700 hover:bg-gray-600'
-              }`}
-              title={isScreenSharing ? 'Stop sharing screen' : 'Share screen'}
+              } ${screenShareLoading || !isJoined || !screenShareSupported ? 'opacity-50 cursor-not-allowed' : ''}`}
+              title={
+                !screenShareSupported
+                  ? 'Screen sharing is not supported on this browser/device'
+                  : !isJoined
+                    ? 'Connecting to session...'
+                    : isScreenSharing
+                      ? 'Stop sharing screen'
+                      : 'Share screen'
+              }
             >
-              <Monitor size={22} className="text-white" />
+              {screenShareLoading ? (
+                <div className="animate-spin rounded-full h-5 w-5 border-b-2 border-white"></div>
+              ) : (
+                <Monitor size={22} className="text-white" />
+              )}
               <div className="absolute -top-8 left-1/2 transform -translate-x-1/2 bg-gray-900 text-white text-xs px-2 py-1 rounded opacity-0 group-hover:opacity-100 transition-opacity whitespace-nowrap">
-                {isScreenSharing ? 'Stop sharing' : 'Share screen'}
+                {!screenShareSupported
+                  ? 'Not supported on this browser'
+                  : !isJoined
+                    ? 'Connecting...'
+                    : isScreenSharing
+                      ? 'Stop sharing'
+                      : 'Share screen'}
               </div>
             </button>
+
+            {screenShareNotice && (
+              <div className="fixed bottom-24 left-1/2 transform -translate-x-1/2 z-50 bg-gray-900/95 text-white text-sm px-4 py-3 rounded-xl shadow-lg border border-gray-700 flex items-center gap-3 max-w-md">
+                <span>{screenShareNotice}</span>
+                <button
+                  onClick={() => setScreenShareNotice(null)}
+                  className="text-gray-400 hover:text-white text-xs font-semibold shrink-0"
+                >
+                  Dismiss
+                </button>
+              </div>
+            )}
 
             <button
               onClick={toggleWhiteboard}

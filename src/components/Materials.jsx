@@ -265,8 +265,8 @@ export default function Materials() {
   );
 
   return (
-    <div className="p-8">
-      <div className="mb-8 flex justify-between items-center">
+    <div className="p-4 sm:p-6 lg:p-8">
+      <div className="mb-8 flex flex-col sm:flex-row sm:justify-between sm:items-center gap-4">
         <div>
           <h1 className="text-3xl font-bold mb-2" style={{ color: COLORS.primary }}>
             Learning Materials

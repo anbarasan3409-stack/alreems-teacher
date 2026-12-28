@@ -1,8 +1,18 @@
-import { User, LogOut, X } from 'lucide-react';
+import { useState, useEffect } from 'react';
+import { User, LogOut, X, Smartphone } from 'lucide-react';
 import { useAuth } from '@/context/AuthContext';
+
+const ANDROID_APK_URL =
+  process.env.NEXT_PUBLIC_ANDROID_APP_URL ||
+  'https://github.com/iamsanjaii/alreems-teacher-android/releases/latest/download/alreems-teacher.apk';
 
 export default function Sidebar({ navItems, activeTab, setActiveTab, COLORS, isOpen = false, onClose }) {
   const { user, logout } = useAuth();
+  const [isNativeApp, setIsNativeApp] = useState(false);
+
+  useEffect(() => {
+    setIsNativeApp(Boolean(typeof window !== 'undefined' && window.AlreemsNative?.isAvailable));
+  }, []);
 
   const handleLogout = async () => {
     try {
@@ -117,6 +127,17 @@ export default function Sidebar({ navItems, activeTab, setActiveTab, COLORS, isO
               </p>
             </div>
           </div>
+          {!isNativeApp && (
+            <a
+              href={ANDROID_APK_URL}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="w-full mt-3 flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl transition-all duration-200 text-sm font-medium border border-gray-300 text-gray-700 hover:bg-gray-50"
+            >
+              <Smartphone size={16} />
+              Download Android App
+            </a>
+          )}
           <button 
             onClick={handleLogout}
             className="w-full mt-4 flex items-center justify-center gap-2 px-4 py-3 rounded-xl transition-all duration-200 font-medium border"

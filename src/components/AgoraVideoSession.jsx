@@ -88,89 +88,99 @@ const AgoraVideoSession = ({
   const nativeScreenUidRef = useRef(null);
 
   useEffect(() => {
-    const hasWebDisplayMedia =
-      typeof navigator !== 'undefined' &&
-      Boolean(navigator.mediaDevices) &&
-      typeof navigator.mediaDevices.getDisplayMedia === 'function';
-    const hasNativeBridge =
-      typeof window !== 'undefined' &&
-      Boolean(window.AlreemsNative && window.AlreemsNative.isAvailable);
+    let unsubscribe = null;
 
-    setIsNativeAndroid(hasNativeBridge);
-    setScreenShareSupported(hasWebDisplayMedia || hasNativeBridge);
+    const syncNativeBridge = () => {
+      const hasWebDisplayMedia =
+        typeof navigator !== 'undefined' &&
+        Boolean(navigator.mediaDevices) &&
+        typeof navigator.mediaDevices.getDisplayMedia === 'function';
+      const hasNativeBridge =
+        typeof window !== 'undefined' &&
+        Boolean(window.AlreemsNative && window.AlreemsNative.isAvailable);
 
-    if (!hasNativeBridge || typeof window.AlreemsNative.onEvent !== 'function') {
-      return;
+      setIsNativeAndroid(hasNativeBridge);
+      setScreenShareSupported(hasWebDisplayMedia || hasNativeBridge);
+
+      if (hasNativeBridge && typeof window.AlreemsNative.onEvent === 'function' && !unsubscribe) {
+        unsubscribe = window.AlreemsNative.onEvent((evt) => {
+          const eventName = evt?.event;
+          const uid = evt?.uid || nativeScreenUidRef.current;
+          const teacherDisplayName = propTeacherName || resolvedTeacherName || 'Instructor';
+
+          if (eventName === 'screenSharePermissionRequired') {
+            setNativeScreenShareState('permission_required');
+            setScreenShareLoading(true);
+          } else if (eventName === 'screenShareStarted') {
+            nativeScreenSharingRef.current = true;
+            if (uid) nativeScreenUidRef.current = uid;
+            setNativeScreenShareState('active');
+            setIsScreenSharing(true);
+            setScreenShareLoading(false);
+            setScreenShareNotice(null);
+            // Announce native screen-share UID to students in the same channel.
+            if (uid) {
+              broadcastStreamMsg({
+                type: 'user_role',
+                role: 'teacher_screen',
+                uid,
+                name: `${teacherDisplayName} (Screen)`
+              });
+              broadcastStreamMsg({
+                type: 'teacher_screen_share',
+                active: true,
+                uid,
+                teacherName: teacherDisplayName
+              });
+            }
+          } else if (eventName === 'screenShareStopped') {
+            const stoppedUid = uid;
+            nativeScreenSharingRef.current = false;
+            nativeScreenUidRef.current = null;
+            setNativeScreenShareState('idle');
+            setIsScreenSharing(false);
+            setScreenShareLoading(false);
+            if (stoppedUid) {
+              broadcastStreamMsg({
+                type: 'teacher_screen_share',
+                active: false,
+                uid: stoppedUid
+              });
+            }
+          } else if (eventName === 'screenShareFailed') {
+            const failedUid = uid;
+            nativeScreenSharingRef.current = false;
+            nativeScreenUidRef.current = null;
+            setNativeScreenShareState('failed');
+            setIsScreenSharing(false);
+            setScreenShareLoading(false);
+            setScreenShareNotice(evt?.message || 'Native screen sharing failed.');
+            if (failedUid) {
+              broadcastStreamMsg({
+                type: 'teacher_screen_share',
+                active: false,
+                uid: failedUid
+              });
+            }
+          } else if (eventName === 'screenShareDisconnected') {
+            setScreenShareNotice(evt?.message || 'Screen share connection interrupted.');
+          }
+        });
+      }
+    };
+
+    syncNativeBridge();
+    if (typeof window !== 'undefined') {
+      window.addEventListener('alreems:native-ready', syncNativeBridge);
     }
 
-    const unsubscribe = window.AlreemsNative.onEvent((evt) => {
-      const eventName = evt?.event;
-      const uid = evt?.uid || nativeScreenUidRef.current;
-      const teacherDisplayName = propTeacherName || resolvedTeacherName || 'Instructor';
-
-      if (eventName === 'screenSharePermissionRequired') {
-        setNativeScreenShareState('permission_required');
-        setScreenShareLoading(true);
-      } else if (eventName === 'screenShareStarted') {
-        nativeScreenSharingRef.current = true;
-        if (uid) nativeScreenUidRef.current = uid;
-        setNativeScreenShareState('active');
-        setIsScreenSharing(true);
-        setScreenShareLoading(false);
-        setScreenShareNotice(null);
-        // Announce native screen-share UID to students in the same channel.
-        if (uid) {
-          broadcastStreamMsg({
-            type: 'user_role',
-            role: 'teacher_screen',
-            uid,
-            name: `${teacherDisplayName} (Screen)`
-          });
-          broadcastStreamMsg({
-            type: 'teacher_screen_share',
-            active: true,
-            uid,
-            teacherName: teacherDisplayName
-          });
-        }
-      } else if (eventName === 'screenShareStopped') {
-        const stoppedUid = uid;
-        nativeScreenSharingRef.current = false;
-        nativeScreenUidRef.current = null;
-        setNativeScreenShareState('idle');
-        setIsScreenSharing(false);
-        setScreenShareLoading(false);
-        if (stoppedUid) {
-          broadcastStreamMsg({
-            type: 'teacher_screen_share',
-            active: false,
-            uid: stoppedUid
-          });
-        }
-      } else if (eventName === 'screenShareFailed') {
-        const failedUid = uid;
-        nativeScreenSharingRef.current = false;
-        nativeScreenUidRef.current = null;
-        setNativeScreenShareState('failed');
-        setIsScreenSharing(false);
-        setScreenShareLoading(false);
-        setScreenShareNotice(evt?.message || 'Native screen sharing failed.');
-        if (failedUid) {
-          broadcastStreamMsg({
-            type: 'teacher_screen_share',
-            active: false,
-            uid: failedUid
-          });
-        }
-      } else if (eventName === 'screenShareDisconnected') {
-        setScreenShareNotice(evt?.message || 'Screen share connection interrupted.');
-      }
-    });
-
     return () => {
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('alreems:native-ready', syncNativeBridge);
+      }
       if (typeof unsubscribe === 'function') unsubscribe();
     };
-  }, [propTeacherName, resolvedTeacherName]);
+  }, [propTeacherName, resolvedTeacherName, isJoined]);
 
   useEffect(() => {
     if (!screenShareNotice) return;

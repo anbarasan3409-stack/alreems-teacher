@@ -4,7 +4,7 @@ import { useAuth } from '@/context/AuthContext';
 
 const ANDROID_APK_URL =
   process.env.NEXT_PUBLIC_ANDROID_APP_URL ||
-  'https://github.com/iamsanjaii/alreems-teacher-android/releases/latest/download/alreems-teacher.apk';
+  'https://github.com/iamsanjaii/alreems-teacher-android/releases/download/v1.0.0/alreems-teacher.apk';
 
 export default function Sidebar({ navItems, activeTab, setActiveTab, COLORS, isOpen = false, onClose }) {
   const { user, logout } = useAuth();

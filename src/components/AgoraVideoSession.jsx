@@ -79,17 +79,108 @@ const AgoraVideoSession = ({
   const [isScreenSharing, setIsScreenSharing] = useState(false);
   const [screenShareLoading, setScreenShareLoading] = useState(false);
   const [screenShareSupported, setScreenShareSupported] = useState(true);
+  const [isNativeAndroid, setIsNativeAndroid] = useState(false);
+  const [nativeScreenShareState, setNativeScreenShareState] = useState('idle');
   const [screenShareNotice, setScreenShareNotice] = useState(null);
   const [volume, setVolume] = useState(50);
   const [videoReady, setVideoReady] = useState(false);
+  const nativeScreenSharingRef = useRef(false);
+  const nativeScreenUidRef = useRef(null);
 
   useEffect(() => {
-    const supported =
-      typeof navigator !== 'undefined' &&
-      Boolean(navigator.mediaDevices) &&
-      typeof navigator.mediaDevices.getDisplayMedia === 'function';
-    setScreenShareSupported(supported);
-  }, []);
+    let unsubscribe = null;
+
+    const syncNativeBridge = () => {
+      const hasWebDisplayMedia =
+        typeof navigator !== 'undefined' &&
+        Boolean(navigator.mediaDevices) &&
+        typeof navigator.mediaDevices.getDisplayMedia === 'function';
+      const hasNativeBridge =
+        typeof window !== 'undefined' &&
+        Boolean(window.AlreemsNative && window.AlreemsNative.isAvailable);
+
+      setIsNativeAndroid(hasNativeBridge);
+      setScreenShareSupported(hasWebDisplayMedia || hasNativeBridge);
+
+      if (hasNativeBridge && typeof window.AlreemsNative.onEvent === 'function' && !unsubscribe) {
+        unsubscribe = window.AlreemsNative.onEvent((evt) => {
+          const eventName = evt?.event;
+          const uid = evt?.uid || nativeScreenUidRef.current;
+          const teacherDisplayName = propTeacherName || resolvedTeacherName || 'Instructor';
+
+          if (eventName === 'screenSharePermissionRequired') {
+            setNativeScreenShareState('permission_required');
+            setScreenShareLoading(true);
+          } else if (eventName === 'screenShareStarted') {
+            nativeScreenSharingRef.current = true;
+            if (uid) nativeScreenUidRef.current = uid;
+            setNativeScreenShareState('active');
+            setIsScreenSharing(true);
+            setScreenShareLoading(false);
+            setScreenShareNotice(null);
+            // Announce native screen-share UID to students in the same channel.
+            if (uid) {
+              broadcastStreamMsg({
+                type: 'user_role',
+                role: 'teacher_screen',
+                uid,
+                name: `${teacherDisplayName} (Screen)`
+              });
+              broadcastStreamMsg({
+                type: 'teacher_screen_share',
+                active: true,
+                uid,
+                teacherName: teacherDisplayName
+              });
+            }
+          } else if (eventName === 'screenShareStopped') {
+            const stoppedUid = uid;
+            nativeScreenSharingRef.current = false;
+            nativeScreenUidRef.current = null;
+            setNativeScreenShareState('idle');
+            setIsScreenSharing(false);
+            setScreenShareLoading(false);
+            if (stoppedUid) {
+              broadcastStreamMsg({
+                type: 'teacher_screen_share',
+                active: false,
+                uid: stoppedUid
+              });
+            }
+          } else if (eventName === 'screenShareFailed') {
+            const failedUid = uid;
+            nativeScreenSharingRef.current = false;
+            nativeScreenUidRef.current = null;
+            setNativeScreenShareState('failed');
+            setIsScreenSharing(false);
+            setScreenShareLoading(false);
+            setScreenShareNotice(evt?.message || 'Native screen sharing failed.');
+            if (failedUid) {
+              broadcastStreamMsg({
+                type: 'teacher_screen_share',
+                active: false,
+                uid: failedUid
+              });
+            }
+          } else if (eventName === 'screenShareDisconnected') {
+            setScreenShareNotice(evt?.message || 'Screen share connection interrupted.');
+          }
+        });
+      }
+    };
+
+    syncNativeBridge();
+    if (typeof window !== 'undefined') {
+      window.addEventListener('alreems:native-ready', syncNativeBridge);
+    }
+
+    return () => {
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('alreems:native-ready', syncNativeBridge);
+      }
+      if (typeof unsubscribe === 'function') unsubscribe();
+    };
+  }, [propTeacherName, resolvedTeacherName, isJoined]);
 
   useEffect(() => {
     if (!screenShareNotice) return;
@@ -414,6 +505,20 @@ const AgoraVideoSession = ({
               type: 'screen_share_toggle',
               enabled: studentScreenShareEnabledRef.current
             });
+            if (nativeScreenSharingRef.current && nativeScreenUidRef.current) {
+              broadcastStreamMsg({
+                type: 'user_role',
+                role: 'teacher_screen',
+                uid: nativeScreenUidRef.current,
+                name: `${propTeacherName || resolvedTeacherName || 'Instructor'} (Screen)`
+              });
+              broadcastStreamMsg({
+                type: 'teacher_screen_share',
+                active: true,
+                uid: nativeScreenUidRef.current,
+                teacherName: propTeacherName || resolvedTeacherName || 'Instructor'
+              });
+            }
           }
 
           // In-call chat message from peer
@@ -801,9 +906,45 @@ const AgoraVideoSession = ({
       return;
     }
 
+    // Native Android Flutter WebView path: use Android MediaProjection + Agora Native SDK.
+    if (typeof window !== 'undefined' && window.AlreemsNative && window.AlreemsNative.isAvailable) {
+      setScreenShareNotice(null);
+      setScreenShareLoading(true);
+      setNativeScreenShareState('starting');
+      try {
+        const effectiveChannelName = channelName || `session_${sessionId}`;
+        const effectiveAppId = (typeof agoraTokenService.getAppId === 'function'
+          ? await agoraTokenService.getAppId()
+          : process.env.NEXT_PUBLIC_AGORA_APP_ID);
+
+        if (!effectiveAppId || effectiveAppId === 'your_agora_app_id_here') {
+          throw new Error('Agora App ID is not configured.');
+        }
+
+        // Dedicated non-overlapping UID range (2,000,000,000+) disjoint from camera UIDs (0..999,999).
+        const screenUid = 2000000000 + (Math.abs(Number(sessionId || 0)) % 100000000) * 10 + (Math.abs(Number(resolvedTeacherId || propTeacherId || 1)) % 10);
+        const token = await agoraTokenService.generateToken(effectiveChannelName, 'publisher', screenUid);
+
+        nativeScreenUidRef.current = screenUid;
+        await window.AlreemsNative.startScreenShare({
+          appId: effectiveAppId,
+          channelName: effectiveChannelName,
+          uid: screenUid,
+          token: token || ''
+        });
+      } catch (nativeErr) {
+        nativeScreenSharingRef.current = false;
+        nativeScreenUidRef.current = null;
+        setNativeScreenShareState('failed');
+        setScreenShareLoading(false);
+        setScreenShareNotice(nativeErr?.message || 'Failed to start native screen sharing.');
+      }
+      return;
+    }
+
     if (typeof navigator === 'undefined' || !navigator.mediaDevices || typeof navigator.mediaDevices.getDisplayMedia !== 'function') {
       setScreenShareSupported(false);
-      setScreenShareNotice('Screen sharing is not supported on this browser or device (e.g., Android mobile/tablet browsers). Use a desktop browser or iOS/iPadOS 17+ Safari.');
+      setScreenShareNotice('Screen sharing is not supported on this browser or device (e.g., Android mobile/tablet browsers). Use a desktop browser, iOS/iPadOS 17+ Safari, or the Alreems Teacher Android app.');
       return;
     }
 
@@ -894,6 +1035,19 @@ const AgoraVideoSession = ({
   const stopScreenShare = async () => {
     if (screenShareLoading) return;
     setScreenShareLoading(true);
+
+    // Native Android Flutter WebView path: stop MediaProjection without touching WebView camera/mic.
+    if (nativeScreenSharingRef.current && typeof window !== 'undefined' && window.AlreemsNative && window.AlreemsNative.isAvailable) {
+      setNativeScreenShareState('stopping');
+      try {
+        await window.AlreemsNative.stopScreenShare();
+      } catch (nativeErr) {
+        setScreenShareNotice(nativeErr?.message || 'Failed to stop native screen sharing.');
+        setScreenShareLoading(false);
+      }
+      return;
+    }
+
     try {
       const currentClient = clientRef.current;
       if (!currentClient) return;
@@ -1221,15 +1375,24 @@ const AgoraVideoSession = ({
   // Determine role of each remote user
   const getRoleForUser = (user) => {
     const uid = user.uid;
+    if (
+      (nativeScreenUidRef.current && String(uid) === String(nativeScreenUidRef.current)) ||
+      Number(uid) >= 2000000000
+    ) {
+      return 'teacher_screen';
+    }
     const recorded = userRoles.get(uid) || userRoles.get(Number(uid)) || userRoles.get(String(uid));
     if (recorded) return recorded;
     return 'student';
   };
 
-  // Partition remote users: Admins vs Students (Admin is NEVER counted as student)
+  // Partition remote users: Admins vs Students (Admin and native teacher screen are NEVER counted as students)
   const remoteUsersArray = Array.from(remoteUsers.values());
   const remoteAdmins = remoteUsersArray.filter(u => getRoleForUser(u) === 'admin');
-  const remoteStudents = remoteUsersArray.filter(u => getRoleForUser(u) !== 'admin');
+  const remoteStudents = remoteUsersArray.filter(u => {
+    const role = getRoleForUser(u);
+    return role !== 'admin' && role !== 'teacher_screen';
+  });
 
   // Render loading state
   if (isLoading) {
@@ -1739,13 +1902,19 @@ const AgoraVideoSession = ({
                 <Monitor size={22} className="text-white" />
               )}
               <div className="absolute -top-8 left-1/2 transform -translate-x-1/2 bg-gray-900 text-white text-xs px-2 py-1 rounded opacity-0 group-hover:opacity-100 transition-opacity whitespace-nowrap">
-                {!screenShareSupported
+                {!screenShareSupported && !isNativeAndroid
                   ? 'Not supported on this browser'
                   : !isJoined
                     ? 'Connecting...'
-                    : isScreenSharing
-                      ? 'Stop sharing'
-                      : 'Share screen'}
+                    : nativeScreenShareState === 'permission_required'
+                      ? 'Waiting for permission...'
+                      : nativeScreenShareState === 'starting'
+                        ? 'Starting screen share...'
+                        : nativeScreenShareState === 'stopping'
+                          ? 'Stopping screen share...'
+                          : isScreenSharing
+                            ? 'Stop sharing'
+                            : 'Share screen'}
               </div>
             </button>
 

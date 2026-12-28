@@ -31,8 +31,8 @@ export const agoraTokenService = {
     return envAppId || '6065f596110e4a77b311d3316f33a6f2';
   },
 
-  // Generate token for joining a channel as a teacher
-  generateToken: async (channelName, userRole = 'host') => {
+  // Generate token for joining a channel as a teacher (optionally with an explicit UID)
+  generateToken: async (channelName, userRole = 'host', uid = 0) => {
     try {
       const AGORA_TOKEN_ENDPOINT = getAgoraTokenEndpoint();
       
@@ -48,7 +48,7 @@ export const agoraTokenService = {
             body: JSON.stringify({
               channelName,
               userRole,
-              uid: 0, // 0 means Agora will assign a random UID
+              uid: Number(uid) || 0, // 0 means Agora will assign a random UID
               expirationTimeInSeconds: 3600 // 1 hour
             })
           });
@@ -56,7 +56,6 @@ export const agoraTokenService = {
           if (response.ok) {
             const data = await response.json();
             return data.token;
-          } else {
           }
         } catch (error) {
         }

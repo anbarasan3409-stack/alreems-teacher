@@ -1,13 +1,23 @@
 'use client';
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Image from "next/image";
+import { Smartphone, Download } from 'lucide-react';
 import { COLORS } from "@/theme/themeConstants";
 import { useAuth } from '@/context/AuthContext';
+
+const ANDROID_APK_URL =
+  process.env.NEXT_PUBLIC_ANDROID_APP_URL ||
+  'https://github.com/iamsanjaii/alreems-teacher-android/releases/download/v1.0.0/alreems-teacher.apk';
 
 export default function Home() {
   const { isAuthenticated, loading, login, justLoggedOut } = useAuth();
   const router = useRouter();
+  const [isNativeApp, setIsNativeApp] = useState(false);
+
+  useEffect(() => {
+    setIsNativeApp(Boolean(typeof window !== 'undefined' && window.AlreemsNative?.isAvailable));
+  }, []);
 
   useEffect(() => {
     // If user is authenticated and hasn't just logged out, redirect to dashboard
@@ -35,8 +45,8 @@ export default function Home() {
   }
 
   return (
-    <div className="min-h-screen w-full flex items-center justify-center" style={{ backgroundColor: COLORS.background }}>
-      <div className="bg-white rounded-3xl shadow-card p-8 flex flex-col items-center gap-6 min-w-[400px] border border-gray-200">
+    <div className="min-h-screen w-full flex items-center justify-center px-4" style={{ backgroundColor: COLORS.background }}>
+      <div className="bg-white rounded-3xl shadow-card p-6 sm:p-8 flex flex-col items-center gap-6 w-full max-w-md border border-gray-200">
         <Image
           src="/assets/logo.png"
           alt="Al Reems Logo"
@@ -58,7 +68,19 @@ export default function Home() {
           <Image src="/assets/icons/google.png" alt="Google" width={24} height={24} />
           Sign in with Google
         </button>
-        <div className="mt-4 p-4 bg-blue-50 border border-blue-200 rounded-lg w-full">
+        {!isNativeApp && (
+          <a
+            href={ANDROID_APK_URL}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="w-full flex items-center justify-center gap-2 px-5 py-2.5 rounded-full text-sm font-medium border border-gray-300 text-gray-700 hover:bg-gray-50 transition-colors"
+          >
+            <Smartphone size={18} />
+            <span>Download Android App (.apk)</span>
+            <Download size={16} />
+          </a>
+        )}
+        <div className="mt-2 p-4 bg-blue-50 border border-blue-200 rounded-lg w-full">
           <p className="text-sm text-blue-800 text-center">
             Teacher access required. Please use your authorized Google account.
           </p>

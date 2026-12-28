@@ -138,7 +138,7 @@ export default function DashboardContent() {
   ];
 
   return (
-    <div className="p-8">
+    <div className="p-4 sm:p-6 lg:p-8">
       <div className="mb-8">
         <h1 className="text-3xl font-bold mb-2" style={{ color: COLORS.primary }}>Teacher Dashboard</h1>
         <p className="text-gray-600">Welcome back! Here's an overview of your teaching activities.</p>

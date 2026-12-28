@@ -9,11 +9,12 @@ import Assignments from '@/components/Assignments';
 import Materials from '@/components/Materials';
 import ProtectedRoute from '@/components/ProtectedRoute';
 import { COLORS } from '@/theme/themeConstants';
-import { Home, Calendar, Users, FileText, BookOpen } from 'lucide-react';
+import { Home, Calendar, Users, FileText, BookOpen, Menu } from 'lucide-react';
 
 function Dashboard() {
   const [activeTab, setActiveTab] = useState('dashboard');
   const [selectedStudent, setSelectedStudent] = useState(null);
+  const [sidebarOpen, setSidebarOpen] = useState(false);
 
   const navItems = [
     { id: 'dashboard', label: 'Dashboard', icon: Home },
@@ -62,11 +63,34 @@ function Dashboard() {
   };
 
   return (
-    <div className="flex min-h-screen" style={{ backgroundColor: COLORS.background }}>
-      <Sidebar navItems={navItems} activeTab={activeTab} setActiveTab={setActiveTab} COLORS={COLORS} />
-      <main className="flex-1 ml-64">
-        {renderContent()}
-      </main>
+    <div className="flex min-h-screen overflow-x-hidden" style={{ backgroundColor: COLORS.background }}>
+      <Sidebar
+        navItems={navItems}
+        activeTab={activeTab}
+        setActiveTab={setActiveTab}
+        COLORS={COLORS}
+        isOpen={sidebarOpen}
+        onClose={() => setSidebarOpen(false)}
+      />
+      <div className="flex-1 flex flex-col min-w-0 lg:ml-64">
+        {/* Mobile/Tablet Top Bar */}
+        <header className="lg:hidden sticky top-0 z-20 flex items-center justify-between px-4 py-3 bg-white border-b border-gray-200 shadow-sm">
+          <button
+            type="button"
+            onClick={() => setSidebarOpen(true)}
+            className="p-2 rounded-lg text-gray-700 hover:bg-gray-100"
+            aria-label="Open navigation menu"
+          >
+            <Menu size={22} />
+          </button>
+          <img src="/assets/logo.png" alt="Al Reems Logo" className="h-9 object-contain" />
+          <div className="w-9" />
+        </header>
+
+        <main className="flex-1 min-w-0">
+          {renderContent()}
+        </main>
+      </div>
     </div>
   );
 }
